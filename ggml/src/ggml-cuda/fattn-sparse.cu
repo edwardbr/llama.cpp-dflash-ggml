@@ -26,8 +26,13 @@
 #include "common.cuh"
 #include "convert.cuh"
 
+// common.cuh already pulls in the right fp16/bf16 headers and the
+// nv_bfloat16 typedef under HIP via vendors/hip.h; the CUDA-only
+// headers below must not be included on the HIP backend.
+#ifndef GGML_USE_HIP
 #include <cuda_fp16.h>
 #include <cuda_bf16.h>
+#endif // GGML_USE_HIP
 #include <cstring>
 
 static ggml_cuda_sparse_attn_fn_t s_sparse_kernel = nullptr;

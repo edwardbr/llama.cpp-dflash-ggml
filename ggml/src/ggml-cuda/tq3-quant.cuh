@@ -44,10 +44,15 @@ void warp_fwht_128(float &v0, float &v1, float &v2, float &v3) {
     const int lane = threadIdx.x & 31;
     #pragma unroll
     for (int lane_mask = 1; lane_mask <= 16; lane_mask <<= 1) {
-        float s0 = __shfl_xor_sync(0xFFFFFFFF, v0, lane_mask);
-        float s1 = __shfl_xor_sync(0xFFFFFFFF, v1, lane_mask);
-        float s2 = __shfl_xor_sync(0xFFFFFFFF, v2, lane_mask);
-        float s3 = __shfl_xor_sync(0xFFFFFFFF, v3, lane_mask);
+        // Pass explicit width=32: the HIP shim (vendors/hip.h) defines
+        // __shfl_xor_sync as a 4-arg macro with no default width, and ROCm 7
+        // ships a native builtin; the 3-arg CUDA form fails to compile there.
+        // This kernel is hard-coded to a 32-lane warp (see `& 31` / lane_mask
+        // <= 16 below), so width=32 is correct on both CUDA and HIP.
+        float s0 = __shfl_xor_sync(0xFFFFFFFF, v0, lane_mask, 32);
+        float s1 = __shfl_xor_sync(0xFFFFFFFF, v1, lane_mask, 32);
+        float s2 = __shfl_xor_sync(0xFFFFFFFF, v2, lane_mask, 32);
+        float s3 = __shfl_xor_sync(0xFFFFFFFF, v3, lane_mask, 32);
         if ((lane & lane_mask) == 0) {
             v0 = v0 + s0; v1 = v1 + s1; v2 = v2 + s2; v3 = v3 + s3;
         } else {

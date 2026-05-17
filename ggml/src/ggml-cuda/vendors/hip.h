@@ -34,9 +34,28 @@
 #define CU_MEM_ACCESS_FLAGS_PROT_READWRITE hipMemAccessFlagsProtReadWrite
 #define CU_CHECK(fn) {hipError_t err = fn; if(err != hipSuccess) { GGML_ABORT("HipVMM Failure: %s\n", hipGetErrorString(err)); }}
 #define NCCL_CHECK(fn) {ncclResult_t err = fn; if(err != ncclSuccess) { GGML_ABORT("RCCL Failure RCCL returned: %i\n", err); }}
-#define __shfl_sync(mask, var, laneMask, width) __shfl(var, laneMask, width)
-#define __shfl_up_sync(mask, var, laneMask, width) __shfl_up(var, laneMask, width)
-#define __shfl_xor_sync(mask, var, laneMask, width) __shfl_xor(var, laneMask, width)
+// Warp-shuffle shims. These intercept the CUDA *_sync intrinsics and drop
+// the (warp-uniform) mask, forwarding to HIP's __shfl* which default
+// width to warpSize. We must support BOTH the 3-arg CUDA form
+// (width defaulted, used by tq3-quant.cuh / cpy-utils.cuh) and the
+// 4-arg form (explicit width, used widely in ggml). A plain 4-arg
+// function-like macro breaks the 3-arg call sites; ROCm 7's native
+// __shfl*_sync builtins can't be used instead because they static_assert
+// a 64-bit mask while all ggml/Lucebox kernels pass the 32-bit
+// 0xFFFFFFFF. So dispatch on argument count.
+#define GGML_HIP_SHFL_PICK(_1, _2, _3, _4, NAME, ...) NAME
+#define __shfl_sync(...) \
+    GGML_HIP_SHFL_PICK(__VA_ARGS__, GGML_HIP_SHFL4, GGML_HIP_SHFL3)(__VA_ARGS__)
+#define __shfl_up_sync(...) \
+    GGML_HIP_SHFL_PICK(__VA_ARGS__, GGML_HIP_SHFL_UP4, GGML_HIP_SHFL_UP3)(__VA_ARGS__)
+#define __shfl_xor_sync(...) \
+    GGML_HIP_SHFL_PICK(__VA_ARGS__, GGML_HIP_SHFL_XOR4, GGML_HIP_SHFL_XOR3)(__VA_ARGS__)
+#define GGML_HIP_SHFL3(mask, var, src)             __shfl(var, src)
+#define GGML_HIP_SHFL4(mask, var, src, width)      __shfl(var, src, width)
+#define GGML_HIP_SHFL_UP3(mask, var, delta)        __shfl_up(var, delta)
+#define GGML_HIP_SHFL_UP4(mask, var, delta, width) __shfl_up(var, delta, width)
+#define GGML_HIP_SHFL_XOR3(mask, var, lane)        __shfl_xor(var, lane)
+#define GGML_HIP_SHFL_XOR4(mask, var, lane, width) __shfl_xor(var, lane, width)
 #define __all_sync(mask, var) __all(var)
 #define __any_sync(mask, var) __any(var)
 #define cublasStrsmBatched hipblasStrsmBatched
@@ -82,6 +101,8 @@
 #define cudaLaunchCooperativeKernel hipLaunchCooperativeKernel
 #define cudaLaunchHostFunc hipLaunchHostFunc
 #define cudaMalloc hipMalloc
+#define cudaMallocAsync hipMallocAsync
+#define cudaFreeAsync hipFreeAsync
 #define cudaMallocHost(ptr, size) hipHostMalloc(ptr, size, hipHostMallocDefault)
 #define cudaMallocManaged hipMallocManaged
 #define cudaMemAdvise hipMemAdvise
@@ -248,6 +269,10 @@
 
 typedef __hip_bfloat16 nv_bfloat16;
 typedef __hip_bfloat162 nv_bfloat162;
+// CUDA's underscored type names (used by fattn-sparse.cu); HIP only
+// provides the non-underscored aliases above.
+typedef __hip_bfloat16 __nv_bfloat16;
+typedef __hip_bfloat162 __nv_bfloat162;
 
 #if HIP_VERSION >= 60200000
 #include <hip/hip_fp8.h>
